@@ -20,12 +20,14 @@ channel-artifacts/
 **/channel-artifacts/
 *.pem
 *.key
+*_sk
 *.crt
 *.csr
 *.block
 *.tx
 *.tar.gz
 *.pb
+explorer/connection-profile/test-network.json
 
 # Hyperledger Fabric samples, binaries & downloaded archives
 fabric-samples/
@@ -43,5 +45,6 @@ volumes/
 # Logs & OS files
 *.log
 logs/
+.run/
 .DS_Store
 Thumbs.db

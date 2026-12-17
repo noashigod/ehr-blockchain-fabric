@@ -1,6 +1,6 @@
 services:
   ipfs_node:
-    image: ipfs/kubo:latest
+    image: ipfs/kubo:v0.43.2
     container_name: ipfs_node
     restart: unless-stopped
     ports:

@@ -1,0 +1,53 @@
+volumes:
+  pgdata:
+  walletstore:
+
+networks:
+  fabric_test:
+    external: true
+
+services:
+  explorerdb.mynetwork.com:
+    image: hyperledger/explorer-db:latest
+    container_name: explorerdb.mynetwork.com
+    hostname: explorerdb.mynetwork.com
+    environment:
+      - DATABASE_DATABASE=${POSTGRES_DB:-fabricexplorer}
+      - DATABASE_USERNAME=${POSTGRES_USER:-hppoc}
+      - DATABASE_PASSWORD=${POSTGRES_PASSWORD:-password}
+    healthcheck:
+      test: "pg_isready -h localhost -p 5432 -q -U postgres"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - fabric_test
+
+  explorer.mynetwork.com:
+    image: hyperledger/explorer:latest
+    container_name: explorer.mynetwork.com
+    hostname: explorer.mynetwork.com
+    environment:
+      - DATABASE_HOST=explorerdb.mynetwork.com
+      - DATABASE_DATABASE=${POSTGRES_DB:-fabricexplorer}
+      - DATABASE_USERNAME=${POSTGRES_USER:-hppoc}
+      - DATABASE_PASSWD=${POSTGRES_PASSWORD:-password}
+      - LOG_LEVEL_APP=info
+      - LOG_LEVEL_DB=info
+      - LOG_LEVEL_CONSOLE=info
+      - LOG_CONSOLE_STDOUT=true
+      - DISCOVERY_AS_LOCALHOST=false
+    volumes:
+      - ./config.json:/opt/explorer/app/platform/fabric/config.json:ro
+      - ./connection-profile:/opt/explorer/app/platform/fabric/connection-profile:ro
+      - ../fabric-samples/test-network/organizations:/tmp/crypto:ro
+      - walletstore:/opt/explorer/wallet
+    ports:
+      - "${EXPLORER_PORT:-8080}:8080"
+    depends_on:
+      explorerdb.mynetwork.com:
+        condition: service_healthy
+    networks:
+      - fabric_test
