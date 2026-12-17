@@ -1,0 +1,24 @@
+{
+  "name": "ehr-backend",
+  "version": "1.0.0",
+  "description": "API REST intermedia para Sistema EHR (Hyperledger Fabric Gateway + IPFS + AES-256)",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "enroll": "node src/scripts/enrollUsers.js",
+    "test:e2e": "node src/scripts/testE2E.js"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.12.6",
+    "@hyperledger/fabric-gateway": "^1.7.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "fabric-ca-client": "^2.2.20",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1"
+  }
+}
