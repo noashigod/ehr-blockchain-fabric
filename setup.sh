@@ -2,17 +2,24 @@
 # =============================================================================
 # MediChain EHR — Instalador completo de dependencias desde cero (Laboratorio)
 # Uso:
-#   chmod +x setup.sh && ./setup.sh
-#   ./setup.sh --start     # Instala dependencias y arranca ./start.sh al final
+#   - Standalone (sin haber clonado aún):
+#       curl -fsSL https://raw.githubusercontent.com/noashigod/ehr-blockchain-fabric/main/setup.sh -o setup.sh
+#       chmod +x setup.sh && ./setup.sh
+#   - Dentro del repositorio ya clonado:
+#       chmod +x setup.sh && ./setup.sh
+#   - Instalar todo y arrancar el sistema automáticamente al final:
+#       ./setup.sh --start
 # =============================================================================
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AUTO_START=false
 if [[ "${1:-}" == "--start" ]]; then
   AUTO_START=true
 fi
 
+REPO_URL="${REPO_URL:-https://github.com/noashigod/ehr-blockchain-fabric.git}"
+TARGET_REPO_DIR="${REPO_DIR:-${HOME}/proyectos/ehr-blockchain}"
 NODE_VERSION="22.14.0"
 JQ_VERSION="1.7.1"
 FABRIC_VERSION="2.5.16"
@@ -67,20 +74,11 @@ echo "  MediChain EHR — Setup de Dependencias desde Cero"
 echo "==========================================================================="
 
 # ---------------------------------------------------------------------------
-# 1. Validar entorno Linux / WSL2 y ruta del proyecto
+# 1. Validar entorno Linux y arquitectura
 # ---------------------------------------------------------------------------
 OS_NAME="$(uname -s)"
 if [[ "${OS_NAME}" != "Linux" ]]; then
   fail "Este script debe ejecutarse en Linux o WSL 2 (Ubuntu), no en '${OS_NAME}'."
-  exit 1
-fi
-
-if [[ "${ROOT_DIR}" == /mnt/* ]] && [[ "${ALLOW_MNTC:-0}" != "1" ]]; then
-  fail "El proyecto está dentro de una unidad Windows (${ROOT_DIR})."
-  echo "En WSL 2 debes clonar y ejecutar el proyecto dentro del sistema de archivos Linux:" >&2
-  echo "  mkdir -p ~/proyectos && cd ~/proyectos" >&2
-  echo "  git clone https://github.com/noashigod/ehr-blockchain-fabric.git ehr-blockchain" >&2
-  echo "  cd ehr-blockchain && ./setup.sh" >&2
   exit 1
 fi
 
@@ -93,7 +91,7 @@ case "${ARCH_RAW}" in
     exit 1
     ;;
 esac
-ok "Sistema Linux (${ARCH_RAW}) en ruta nativa: ${ROOT_DIR}"
+ok "Sistema Linux (${ARCH_RAW}) detectado."
 
 # ---------------------------------------------------------------------------
 # 2. Detectar privilegios sudo y preparar PATH local
@@ -138,7 +136,6 @@ command -v g++ >/dev/null 2>&1       || APT_PACKAGES+=(build-essential)
 command -v python3 >/dev/null 2>&1   || APT_PACKAGES+=(python3)
 command -v ss >/dev/null 2>&1        || APT_PACKAGES+=(iproute2)
 
-# Quitar duplicados en APT_PACKAGES
 if (( ${#APT_PACKAGES[@]} > 0 )); then
   UNIQUE_PKGS=($(printf "%s\n" "${APT_PACKAGES[@]}" | sort -u))
   if command -v apt-get >/dev/null 2>&1 && [[ "${HAS_SUDO}" == "true" ]]; then
@@ -160,7 +157,44 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Instalar jq nativo en Linux (si falta o apunta a /mnt/c)
+# 4. Localizar o clonar el repositorio si aún no está clonado
+# ---------------------------------------------------------------------------
+is_ehr_repo() {
+  local dir="$1"
+  [[ -f "${dir}/start.sh" && -f "${dir}/chaincode/package.json" && -f "${dir}/backend/package.json" ]]
+}
+
+if is_ehr_repo "${SCRIPT_DIR}"; then
+  ROOT_DIR="${SCRIPT_DIR}"
+  ok "Repositorio detectado en: ${ROOT_DIR}"
+elif is_ehr_repo "${PWD}"; then
+  ROOT_DIR="${PWD}"
+  ok "Repositorio detectado en: ${ROOT_DIR}"
+elif is_ehr_repo "${TARGET_REPO_DIR}"; then
+  ROOT_DIR="${TARGET_REPO_DIR}"
+  ok "Repositorio ya estaba clonado en: ${ROOT_DIR}"
+else
+  if [[ -e "${TARGET_REPO_DIR}" ]] && [[ ! -d "${TARGET_REPO_DIR}/.git" ]]; then
+    fail "La ruta '${TARGET_REPO_DIR}' ya existe y no es un repositorio Git válido."
+    echo "Elimínala o define otra carpeta con REPO_DIR=~/otra_ruta ./setup.sh" >&2
+    exit 1
+  fi
+  info "Repositorio no encontrado localmente. Clonando desde ${REPO_URL} en ${TARGET_REPO_DIR}..."
+  mkdir -p "$(dirname "${TARGET_REPO_DIR}")"
+  retry_cmd 3 4 git clone "${REPO_URL}" "${TARGET_REPO_DIR}"
+  ROOT_DIR="${TARGET_REPO_DIR}"
+  ok "Repositorio clonado correctamente en: ${ROOT_DIR}"
+fi
+
+if [[ "${ROOT_DIR}" == /mnt/* ]] && [[ "${ALLOW_MNTC:-0}" != "1" ]]; then
+  fail "El repositorio está dentro de una unidad Windows (${ROOT_DIR})."
+  echo "En WSL 2 debes trabajar dentro del sistema de archivos Linux (ej. ~/proyectos):" >&2
+  echo "  REPO_DIR=~/proyectos/ehr-blockchain ./setup.sh" >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Instalar jq nativo en Linux (si falta o apunta a /mnt/c)
 # ---------------------------------------------------------------------------
 JQ_BIN="$(command -v jq || true)"
 if [[ -z "${JQ_BIN}" || "${JQ_BIN}" == /mnt/* ]]; then
@@ -177,7 +211,7 @@ fi
 ok "jq listo: $(command -v jq) ($(jq --version))"
 
 # ---------------------------------------------------------------------------
-# 5. Instalar Node.js v22 LTS nativo (si falta, apunta a /mnt/c o es < 18)
+# 6. Instalar Node.js v22 LTS nativo (si falta, apunta a /mnt/c o es < 18)
 # ---------------------------------------------------------------------------
 need_node_install=false
 NODE_BIN="$(command -v node || true)"
@@ -220,7 +254,7 @@ fi
 ok "Node.js listo: $(command -v node) ($(node -v)) | npm $(npm -v)"
 
 # ---------------------------------------------------------------------------
-# 6. Verificar Docker y Docker Compose (daemon activo y permisos)
+# 7. Verificar Docker y Docker Compose (daemon activo y permisos)
 # ---------------------------------------------------------------------------
 DOCKER_BIN="$(command -v docker || true)"
 if [[ -z "${DOCKER_BIN}" || "${DOCKER_BIN}" == /mnt/* ]]; then
@@ -252,7 +286,7 @@ fi
 ok "Docker listo: $(docker --version) | $(docker compose version)"
 
 # ---------------------------------------------------------------------------
-# 7. Verificar puertos libres (advertir si algún servicio ajeno los ocupa)
+# 8. Verificar puertos libres (advertir si algún servicio ajeno los ocupa)
 # ---------------------------------------------------------------------------
 REQUIRED_PORTS=(3000 5173 8080 5001 4001 7050 7051 9051 7054 8054 9054 5984 7984)
 CONFLICT_PORTS=()
@@ -268,7 +302,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 8. Normalizar saltos de línea LF, permisos y archivos .env
+# 9. Normalizar saltos de línea LF, permisos y archivos .env
 # ---------------------------------------------------------------------------
 info "Normalizando permisos y finales de línea LF en scripts..."
 shopt -s nullglob
@@ -290,7 +324,7 @@ if [[ ! -f "${ROOT_DIR}/frontend/.env" ]] && [[ -f "${ROOT_DIR}/frontend/.env.ex
 fi
 
 # ---------------------------------------------------------------------------
-# 9. Descargar Hyperledger Fabric 2.5.16 (samples, binarios e imágenes)
+# 10. Descargar Hyperledger Fabric 2.5.16 (samples, binarios e imágenes)
 # ---------------------------------------------------------------------------
 if [[ ! -d "${ROOT_DIR}/fabric-samples/test-network" ]] || [[ ! -x "${ROOT_DIR}/fabric-samples/bin/peer" ]] || [[ ! -x "${ROOT_DIR}/fabric-samples/bin/fabric-ca-client" ]]; then
   info "Descargando Hyperledger Fabric v${FABRIC_VERSION} + CA v${FABRIC_CA_VERSION} (binarios, samples e imágenes Docker)..."
@@ -306,7 +340,7 @@ fi
 ok "Binarios Fabric verificados en fabric-samples/bin/"
 
 # ---------------------------------------------------------------------------
-# 10. Pre-descargar imágenes Docker de IPFS, CouchDB y Hyperledger Explorer
+# 11. Pre-descargar imágenes Docker de IPFS, CouchDB y Hyperledger Explorer
 # ---------------------------------------------------------------------------
 EXTRA_IMAGES=(
   "ipfs/kubo:v0.43.2"
@@ -323,7 +357,6 @@ for img in "${EXTRA_IMAGES[@]}"; do
   fi
 done
 
-# Pre-descargar imagen de CouchDB usada por test-network si se encuentra en compose-couch.yaml
 COUCH_COMPOSE="${ROOT_DIR}/fabric-samples/test-network/compose/compose-couch.yaml"
 if [[ -f "${COUCH_COMPOSE}" ]]; then
   COUCH_IMG="$(grep -E '^\s*image:\s*couchdb' "${COUCH_COMPOSE}" | head -n1 | awk '{print $2}' | tr -d '"' || true)"
@@ -337,7 +370,7 @@ if [[ -f "${COUCH_COMPOSE}" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 11. Instalar dependencias npm de chaincode/, backend/ y frontend/
+# 12. Instalar dependencias npm de chaincode/, backend/ y frontend/
 # ---------------------------------------------------------------------------
 install_node_module() {
   local dir_name="$1"
@@ -359,7 +392,6 @@ install_node_module "chaincode"
 install_node_module "backend"
 install_node_module "frontend"
 
-# Verificación rápida de sintaxis y build de Frontend
 info "Verificando sintaxis de chaincode/backend y compilación de frontend..."
 node --check "${ROOT_DIR}/chaincode/lib/ehrContract.js"
 node --check "${ROOT_DIR}/backend/src/server.js"
@@ -370,15 +402,17 @@ echo ""
 echo "==========================================================================="
 echo "  Setup completado con éxito — Todo está listo para arrancar"
 echo "==========================================================================="
+echo "  Repositorio:  ${ROOT_DIR}"
 echo "  Node.js:      $(node -v) ($(command -v node))"
 echo "  Docker:       $(docker --version)"
 echo "  Fabric bins:  ${ROOT_DIR}/fabric-samples/bin"
 echo "---------------------------------------------------------------------------"
 echo "  Siguiente paso para iniciar todo el proyecto:"
-echo "    ./start.sh"
+echo "    cd \"${ROOT_DIR}\" && ./start.sh"
 echo "==========================================================================="
 
 if [[ "${AUTO_START}" == "true" ]]; then
-  info "Ejecutando ./start.sh automáticamente..."
+  info "Ejecutando ${ROOT_DIR}/start.sh automáticamente..."
+  cd "${ROOT_DIR}"
   exec "${ROOT_DIR}/start.sh"
 fi
